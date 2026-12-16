@@ -1,4 +1,4 @@
-"""Double-click to start Accessible Recorder without a console window."""
+"""Double-click to start Record Anywhere without a console window."""
 import sys
 
 from recorder.app import main

@@ -338,7 +338,7 @@ def test_background_stop_then_save_keeps_focus_on_a_control():
     final = [l for l in out.stdout.splitlines() if l.startswith("after save +3s")]
     assert final, out.stdout + out.stderr
     assert "wxFocus=Button:&Start recording" in final[0]
-    assert "fg=wxWindowNR:Accessible Recorder" in final[0]
+    assert "fg=wxWindowNR:Record Anywhere" in final[0]
 
 
 def test_elapsed_time_feature_is_switched_off_everywhere(frame, monkeypatch):

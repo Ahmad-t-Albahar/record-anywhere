@@ -8,7 +8,7 @@ from pathlib import Path
 
 import wx
 
-from . import convert, hotkeys, library, naming, settings as settings_mod
+from . import __version__, convert, hotkeys, library, naming, settings as settings_mod
 from .features import ELAPSED_TIME, active_actions
 from .audio import Recorder, default_speaker_id, list_microphones, list_speakers
 from .cues import SAFETY_MARGIN, CuePlayer, cue_would_be_recorded
@@ -17,7 +17,7 @@ from .session import Session
 from . import winaudio
 from .settings import APP_SOURCES, SOURCE_LABELS
 
-APP_TITLE = "Accessible Recorder"
+APP_TITLE = "Record Anywhere"
 HOTKEY_BASE_ID = 0xB000
 MOD_NOREPEAT = 0x4000
 ERROR_HOTKEY_ALREADY_REGISTERED = 1409
@@ -796,7 +796,7 @@ class MainFrame(wx.Frame):
         dlg.Destroy()
 
     def show_about(self) -> None:
-        wx.MessageBox(f"{APP_TITLE} 1.0\nAudio recorder built for keyboard and screen reader use.\n"
+        wx.MessageBox(f"{APP_TITLE} {__version__}\nAudio recorder built for keyboard and screen reader use.\n"
                       "Sound cues were created with ElevenLabs during development.",
                       "About", wx.OK | wx.ICON_INFORMATION, self)
 
@@ -827,7 +827,7 @@ def main() -> int:
     app = wx.App(False)
     checker = wx.SingleInstanceChecker(f"AccessibleRecorder-{wx.GetUserId()}")
     if checker.IsAnotherRunning():
-        wx.MessageBox("Accessible Recorder is already running.", APP_TITLE, wx.OK | wx.ICON_INFORMATION)
+        wx.MessageBox(f"{APP_TITLE} is already running.", APP_TITLE, wx.OK | wx.ICON_INFORMATION)
         return 1
     settings = settings_mod.load()
     frame = MainFrame(settings)
