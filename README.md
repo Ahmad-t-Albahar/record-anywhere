@@ -62,10 +62,23 @@ python -m pytest -q tests
 - MSAA tests: accessible names, roles and tab order of every window, unique Alt shortcuts, radio-button arrow keys, and focus repair.
 - Opt-in desktop test: it takes over the screen for about 15 seconds.
 - Opt-in audio test: `RECORDER_AUDIO_TESTS=1` plays two quiet tones and checks that only the chosen app is recorded.
+- Updater tests: version checks, reading the release, the checksum check, refusing unsafe zips, the update dialog and setting.
+- Opt-in end-to-end update test: `RECORDER_UPDATE_TESTS=1` builds the app, serves a fake newer release from 127.0.0.1 and checks that a built copy really updates itself. It takes about a minute and shows windows for about 30 seconds.
 
 ```
 set RECORDER_DESKTOP_TESTS=1
 python -m pytest -q tests -k background
+```
+
+### Before every release
+
+Run every test, including all the opt-in ones, and publish only if they all pass:
+
+```
+set RECORDER_AUDIO_TESTS=1
+set RECORDER_DESKTOP_TESTS=1
+set RECORDER_UPDATE_TESTS=1
+python -m pytest -q tests
 ```
 
 ## Build
