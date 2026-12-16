@@ -46,6 +46,24 @@ def list_recordings(folder: Path) -> list[Recording]:
     return items
 
 
+_durations: dict[tuple[str, int, int], float | None] = {}
+
+
+def fill_durations(items: list[Recording], probe) -> None:
+    """Set each item's duration, probing only files that are new or changed since the last time."""
+    if len(_durations) > 10_000:  # old entries for renamed or deleted files
+        _durations.clear()
+    for item in items:
+        try:
+            st = item.path.stat()
+        except OSError:
+            continue
+        key = (str(item.path), st.st_mtime_ns, st.st_size)
+        if key not in _durations:
+            _durations[key] = probe(item.path)
+        item.duration = _durations[key]
+
+
 def rename(path: Path, new_stem: str) -> Path:
     """Rename keeping the extension. Raises ValueError with a user-facing message."""
     problem = naming.validate_name(new_stem)

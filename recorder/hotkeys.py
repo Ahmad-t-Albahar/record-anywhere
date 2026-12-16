@@ -50,7 +50,7 @@ RESERVED = {
     "Ctrl+Alt+Right": "rotates the screen on some laptops",
     "Ctrl+Alt+Up": "rotates the screen on some laptops",
     "Ctrl+Alt+Down": "rotates the screen on some laptops",
-    "Win+Alt+R": "Xbox Game Bar recording",
+    "Alt+Win+R": "Xbox Game Bar recording",  # written in the order str(Hotkey) uses
     "Win+L": "locks Windows",
     "Win+D": "shows the desktop",
     "Win+H": "Windows voice typing",

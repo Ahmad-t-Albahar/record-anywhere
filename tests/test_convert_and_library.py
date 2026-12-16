@@ -112,3 +112,23 @@ def test_recycle_bin_warns_instead_of_deleting_for_good(tmp_path, monkeypatch):
     library.move_to_recycle_bin(f)
     FOF_WANTNUKEWARNING = 0x4000
     assert seen and seen[0] & FOF_WANTNUKEWARNING
+
+
+def test_durations_are_probed_once_per_file_version(tmp_path):
+    """Regression: every refresh re-read every file, starting ffprobe for each M4A and Opus file."""
+    a, b = tmp_path / "a.wav", tmp_path / "b.wav"
+    a.write_bytes(b"x")
+    b.write_bytes(b"y")
+    probed = []
+
+    def probe(p):
+        probed.append(p.name)
+        return 1.5
+    for _ in range(3):
+        items = library.list_recordings(tmp_path)
+        library.fill_durations(items, probe)
+    assert sorted(probed) == ["a.wav", "b.wav"]
+    assert all(i.duration == 1.5 for i in items)
+    b.write_bytes(b"longer")  # a changed file is probed again
+    library.fill_durations(library.list_recordings(tmp_path), probe)
+    assert sorted(probed) == ["a.wav", "b.wav", "b.wav"]

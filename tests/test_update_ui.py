@@ -233,3 +233,21 @@ def test_install_waits_if_a_recording_started_during_the_download(frame, monkeyp
     assert swapped == []
     assert not staging.exists()
     assert "Check for updates" in frame.GetStatusBar().GetStatusText()
+
+
+def test_settings_keep_devices_that_are_not_connected(frame):
+    """Regression: with a USB mic unplugged, or no device list at all, OK reset every device to the default."""
+    from recorder.audio import Device
+    from recorder.dialogs import SettingsDialog
+    frame.settings.mic_device, frame.settings.loopback_device, frame.settings.cue_device = "usb-mic", "hdmi", "hdmi"
+    dlg = SettingsDialog(frame, frame.settings, formats=["wav"], microphones=[Device("m", "M")],
+                         speakers=[], try_hotkeys=lambda m: {})
+    try:
+        assert "not connected" in dlg.mic.GetStringSelection()
+        dlg.folder.SetValue(frame.settings.destination)
+        dlg.EndModal = lambda code: None
+        dlg.on_ok(None)
+        r = dlg.result
+        assert (r.mic_device, r.loopback_device, r.cue_device) == ("usb-mic", "hdmi", "hdmi")
+    finally:
+        dlg.Destroy()

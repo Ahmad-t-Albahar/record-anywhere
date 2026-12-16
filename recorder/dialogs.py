@@ -154,6 +154,16 @@ class SaveDialog(wx.Dialog):
             self.EndModal(ID_DISCARD)
 
 
+def _keep_saved(devices: list[Device], saved_ids: list[str]) -> list[Device]:
+    known = {d.id for d in devices}
+    extra = []
+    for device_id in saved_ids:
+        if device_id and device_id not in known:
+            known.add(device_id)
+            extra.append(Device(device_id, "Saved device, not connected now"))
+    return devices + extra
+
+
 class SettingsDialog(wx.Dialog):
     """Edit settings. try_hotkeys(new) is called on OK; it registers the keys with
     Windows and returns {action: error} for any that another program owns."""
@@ -168,8 +178,9 @@ class SettingsDialog(wx.Dialog):
         self.list_apps = list_apps
         self.app_exe, self.app_name = settings.app_exe, settings.app_name
         self.formats = formats
-        self.microphones = microphones
-        self.speakers = speakers
+        # A saved device that isn't connected now stays in the list, so OK doesn't silently lose it.
+        microphones = self.microphones = _keep_saved(microphones, [settings.mic_device])
+        speakers = self.speakers = _keep_saved(speakers, [settings.loopback_device, settings.cue_device])
         self.try_hotkeys = try_hotkeys
         self.result: Settings | None = None
 

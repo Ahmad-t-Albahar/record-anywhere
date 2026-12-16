@@ -45,3 +45,15 @@ def test_reserved_combination_detected():
 def test_invalid_text_reported_with_action_name():
     errors = check_all(dict(hotkeys.DEFAULT_HOTKEYS, split="Shift+N"))
     assert errors["split"].startswith("Split into a new part hotkey")
+
+
+def test_every_reserved_combination_can_match():
+    """Regression: 'Win+Alt+R' never matched, because hotkeys are written as Alt+Win+R."""
+    from recorder.hotkeys import RESERVED, HotkeyError, parse
+    for text in RESERVED:
+        try:
+            hk = parse(text)
+        except HotkeyError:
+            continue  # refused already, so it can never be entered
+        assert str(hk) == text, text
+    assert "Xbox" in check_all(dict(hotkeys.DEFAULT_HOTKEYS, split="Win+Alt+R"))["split"]

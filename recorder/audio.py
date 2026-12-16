@@ -191,7 +191,11 @@ class Recorder:
         if failures or not all(s.ready.is_set() for s in self._sources):
             self._stop.set()
             raise RuntimeError(failures[0] if failures else "The audio device didn't respond.")
-        self.session = Session.create(self.sessions_root, SAMPLERATE, CHANNELS)
+        try:
+            self.session = Session.create(self.sessions_root, SAMPLERATE, CHANNELS)
+        except BaseException:
+            self._stop.set()  # close the devices again
+            raise
         self._frames = self._part_frames = 0
         self._part_number = 1
         self._discard = int(discard_seconds * SAMPLERATE)

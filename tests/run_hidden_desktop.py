@@ -4,6 +4,7 @@ Usage: python tests/run_hidden_desktop.py [pytest arguments]
 Prints pytest's output and exits with its exit code.
 """
 import ctypes
+import os
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,7 @@ def main(args: list[str]) -> int:
     out = Path(tempfile.mkdtemp()) / "pytest-output.txt"
     command = subprocess.list2cmdline([sys.executable, "-m", "pytest", *args])
     cmdline = ctypes.create_unicode_buffer(f'cmd /c "{command} > "{out}" 2>&1"')
+    os.environ["PYTHONIOENCODING"] = "utf-8"  # the child inherits it, so the output file is UTF-8
     si = STARTUPINFOW(cb=ctypes.sizeof(STARTUPINFOW), lpDesktop=name)
     pi = PROCESS_INFORMATION()
     try:
@@ -60,6 +62,7 @@ def main(args: list[str]) -> int:
         kernel32.CloseHandle(pi.hProcess)
     finally:
         user32.CloseDesktop(desktop)
+    sys.stdout.reconfigure(errors="replace")
     sys.stdout.write(out.read_text(encoding="utf-8", errors="replace"))
     return code.value
 

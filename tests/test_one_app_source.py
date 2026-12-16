@@ -343,3 +343,44 @@ def test_real_capture_records_only_the_chosen_app():
     finally:
         for proc in (a, b):
             proc.kill()
+
+
+def test_resume_skips_nothing_for_a_one_app_recording(frame, monkeypatch):
+    """Regression: Start skipped nothing, but Resume threw away the cue's length of the app's sound."""
+    resumed = {}
+    frame.cues.enabled = True
+    monkeypatch.setattr(frame.cues, "play", lambda cue: None)
+    monkeypatch.setattr(frame.recorder, "resume", lambda **k: resumed.update(k))
+    frame.recorder._state = "paused"
+    try:
+        frame._do_pause()
+    finally:
+        frame.recorder._state = "idle"
+    assert resumed["discard_seconds"] == 0.0
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def wait(self, handle, ms):
+        self.now += ms / 1000
+        return 0x102  # WAIT_TIMEOUT
+
+
+def test_silent_app_still_fills_real_time(monkeypatch):
+    """Regression: with no packets at all, one 20 ms block was padded per second of waiting."""
+    clock = FakeClock()
+    monkeypatch.setattr(winaudio.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(ctypes.windll.kernel32, "WaitForSingleObject", clock.wait)
+    rec = winaudio._Recorder(1, SAMPLERATE, CHANNELS)
+    rec._event = None
+    rec._drain = lambda: 0
+    rec._last_audio = clock.now
+    total = 0
+    while clock.now < 10:
+        total += len(rec.record(960))
+    assert total / SAMPLERATE == pytest.approx(clock.now, abs=0.6)

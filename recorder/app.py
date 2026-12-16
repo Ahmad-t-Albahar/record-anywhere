@@ -312,7 +312,9 @@ class MainFrame(wx.Frame):
 
     def _lead_in(self, cue: str) -> float:
         """Seconds of capture to skip so a cue just played isn't recorded."""
-        return self.cues.length(cue) + SAFETY_MARGIN if self.cues.enabled else 0.0
+        if not self.cues.enabled or self.settings.source == "app":
+            return 0.0  # the recorder's own cues can't reach a one-app recording
+        return self.cues.length(cue) + SAFETY_MARGIN
 
     def do_action(self, action: str) -> None:
         getattr(self, f"_do_{action}")()
@@ -333,8 +335,6 @@ class MainFrame(wx.Frame):
             if app_pid is None:
                 self.set_status("Recording not started: no app was chosen.")
                 return
-            if source == "app":
-                lead_in = 0.0  # the recorder's own cues can't reach a one-app recording
         self.cues.play("start")
         try:
             self.recorder.start(source, self.settings.mic_device, self.settings.loopback_device,
@@ -617,8 +617,7 @@ class MainFrame(wx.Frame):
 
         def work():
             items = library.list_recordings(folder)
-            for item in items:
-                item.duration = convert.audio_duration(item.path)
+            library.fill_durations(items, convert.audio_duration)
             wx.CallAfter(self._populate, generation, items, select)
 
         threading.Thread(target=work, name="list", daemon=True).start()

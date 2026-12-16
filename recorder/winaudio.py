@@ -392,6 +392,7 @@ class _Recorder:
     def __init__(self, pid: int, samplerate: int, channels: int):
         self.pid, self.samplerate, self.channels = pid, samplerate, channels
         self._pending = np.zeros((0, channels), np.float32)
+        self._last_audio = 0.0  # when packets last arrived, or silence was last added
 
     def __enter__(self):
         _co_init_mta()
@@ -418,6 +419,7 @@ class _Recorder:
         self._capture = ctypes.cast(self._client.GetService(byref(IAudioCaptureClient._iid_)),
                                     POINTER(IAudioCaptureClient))
         self._client.Start()
+        self._last_audio = time.monotonic()
         return self
 
     def _drain(self) -> int:
@@ -434,15 +436,20 @@ class _Recorder:
             got += frames
         return got
 
+    IDLE_SECONDS = 0.5
+
     def record(self, numframes: int) -> np.ndarray:
-        started = time.monotonic()
-        block_seconds = numframes / self.samplerate
         while len(self._pending) < numframes:
             ctypes.windll.kernel32.WaitForSingleObject(self._event, 100)
-            if not self._drain() and time.monotonic() - started > max(1.0, 4 * block_seconds):
-                # Safety net: Windows normally sends silence packets, but never stall the timeline.
-                self._pending = np.concatenate(
-                    [self._pending, np.zeros((numframes - len(self._pending), self.channels), np.float32)])
+            now = time.monotonic()
+            if self._drain():
+                self._last_audio = now
+            elif now - self._last_audio > self.IDLE_SECONDS:
+                # Safety net: Windows normally sends silence packets. If none come, add
+                # silence for the time that really passed, so the timeline keeps real time.
+                missing = int((now - self._last_audio) * self.samplerate)
+                self._pending = np.concatenate([self._pending, np.zeros((missing, self.channels), np.float32)])
+                self._last_audio = now
         out, self._pending = self._pending[:numframes], self._pending[numframes:]
         return out
 

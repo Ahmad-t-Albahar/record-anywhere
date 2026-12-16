@@ -186,3 +186,17 @@ def test_engine_reports_failure_during_recording(tmp_path, monkeypatch):
     assert "unplugged mid-way" in errors[0]
     session = rec.stop()
     assert session.duration() > 0  # audio before the failure is kept
+
+
+def test_engine_closes_devices_if_the_session_cannot_be_created(tmp_path, monkeypatch):
+    """Regression: a full or read-only disk left the microphone open until the app quit."""
+    monkeypatch.setattr(audio, "_get_mic", lambda i: FakeDevice())
+
+    def no_disk(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(Session, "create", no_disk)
+    rec = Recorder(tmp_path / "sessions", on_error=lambda m: None)
+    with pytest.raises(OSError):
+        rec.start("mic")
+    assert rec.state == "idle"
+    assert wait_for(lambda: not any(s.is_alive() for s in rec._sources))
