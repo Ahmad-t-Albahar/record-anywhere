@@ -1,14 +1,16 @@
-"""Settings stored as JSON in %APPDATA%\\AccessibleRecorder\\settings.json."""
+"""Settings stored as JSON in %APPDATA%\\RecordAnywhere\\settings.json."""
 from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from .hotkeys import ACTIONS, DEFAULT_HOTKEYS
 
-APP_NAME = "AccessibleRecorder"
+APP_NAME = "RecordAnywhere"
+OLD_APP_NAME = "AccessibleRecorder"  # used before version 1.0.2
 
 FORMATS = ["wav", "flac", "mp3", "ogg", "m4a", "opus"]
 FORMAT_LABELS = {
@@ -39,8 +41,14 @@ def available_sources() -> list[str]:
 
 
 def app_data_dir() -> Path:
-    base = os.environ.get("APPDATA") or str(Path.home())
-    return Path(base) / APP_NAME
+    base = Path(os.environ.get("APPDATA") or str(Path.home()))
+    new, old = base / APP_NAME, base / OLD_APP_NAME
+    if old.is_dir() and not new.exists():
+        try:
+            old.rename(new)  # settings and unsaved sessions move with the folder
+        except OSError:
+            shutil.copytree(old, new)  # e.g. a file is open: copy instead, leave the old folder
+    return new
 
 
 def default_recordings_dir() -> Path:

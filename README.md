@@ -28,7 +28,7 @@ Record Anywhere is an audio recorder for Windows built for keyboard and screen r
 - Recordings list (native report list): Enter plays, F2 renames, Delete moves to the Recycle Bin, Ctrl+C copies the path, and the Applications key opens an actions menu.
 - Only the buttons that can act are shown. When a button disappears, focus moves to its replacement.
 - State is in the status bar: NVDA+Shift+End (laptop layout) or NVDA+End (desktop layout).
-- Settings are saved in `%APPDATA%\AccessibleRecorder\settings.json`. Unsaved and interrupted sessions live in `%APPDATA%\AccessibleRecorder\sessions`. The folder keeps the app's earlier name, Accessible Recorder.
+- Settings are saved in `%APPDATA%\RecordAnywhere\settings.json`. Unsaved and interrupted sessions live in `%APPDATA%\RecordAnywhere\sessions`. Settings from the old `AccessibleRecorder` folder are moved there on first start.
 
 ## Download
 

@@ -825,7 +825,7 @@ class MainFrame(wx.Frame):
 
 def main() -> int:
     app = wx.App(False)
-    checker = wx.SingleInstanceChecker(f"AccessibleRecorder-{wx.GetUserId()}")
+    checker = wx.SingleInstanceChecker(f"RecordAnywhere-{wx.GetUserId()}")
     if checker.IsAnotherRunning():
         wx.MessageBox(f"{APP_TITLE} is already running.", APP_TITLE, wx.OK | wx.ICON_INFORMATION)
         return 1

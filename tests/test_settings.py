@@ -37,4 +37,21 @@ def test_corrupt_file_gives_defaults(tmp_path):
 
 def test_default_location_uses_appdata(appdata):
     s.save(s.Settings())
-    assert (appdata / "AccessibleRecorder" / "settings.json").exists()
+    assert (appdata / "RecordAnywhere" / "settings.json").exists()
+
+
+def test_old_folder_is_moved_to_new_name(appdata):
+    old = appdata / "AccessibleRecorder"
+    (old / "sessions" / "s1").mkdir(parents=True)
+    (old / "sessions" / "s1" / "part1.pcm").write_bytes(b"abc")
+    s.save(s.Settings(format="mp3"), old / "settings.json")
+    assert s.load().format == "mp3"
+    assert (appdata / "RecordAnywhere" / "sessions" / "s1" / "part1.pcm").read_bytes() == b"abc"
+    assert not old.exists()
+
+
+def test_new_folder_wins_when_both_exist(appdata):
+    s.save(s.Settings(format="mp3"), appdata / "AccessibleRecorder" / "settings.json")
+    s.save(s.Settings(format="wav"), appdata / "RecordAnywhere" / "settings.json")
+    assert s.load().format == "wav"
+    assert (appdata / "AccessibleRecorder").exists()
