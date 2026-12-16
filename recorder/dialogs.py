@@ -20,6 +20,8 @@ from .settings import APP_SOURCES, FORMAT_LABELS, SOURCE_LABELS, Settings, avail
 
 ID_SAVE_AS = wx.NewIdRef()
 ID_DISCARD = wx.NewIdRef()
+ID_INSTALL = wx.NewIdRef()
+ID_OPEN_PAGE = wx.NewIdRef()
 
 
 def _row(sizer: wx.Sizer, label: wx.Window, control: wx.Window, proportion: int = 0) -> None:
@@ -248,6 +250,10 @@ class SettingsDialog(wx.Dialog):
         col.Add(restore, 0, wx.LEFT | wx.BOTTOM, 8)
         restore.Bind(wx.EVT_BUTTON, self.on_restore)
 
+        self.check_updates = wx.CheckBox(self, label="&Check for updates when the app starts")
+        self.check_updates.SetValue(settings.check_updates)
+        col.Add(self.check_updates, 0, wx.ALL, 8)
+
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, 8)
         self.Bind(wx.EVT_BUTTON, self.on_ok, id=wx.ID_OK)
@@ -346,6 +352,7 @@ class SettingsDialog(wx.Dialog):
         s.loopback_device = self._device_id(self.speakers, self.loop)
         s.cue_device = self._device_id(self.speakers, self.cue)
         s.play_cues = self.play_cues.GetValue()
+        s.check_updates = self.check_updates.GetValue()
         if self.speak_time is not None:
             s.speak_time = self.speak_time.GetValue()
         # Keep saved keys for switched-off actions so they come back unchanged.
@@ -438,3 +445,32 @@ class AppPickerDialog(wx.Dialog):
             return
         self.chosen = self.apps[index]
         self.EndModal(wx.ID_OK)
+
+
+class UpdateDialog(wx.Dialog):
+    """Offers a new version. ShowModal returns ID_INSTALL, ID_OPEN_PAGE or wx.ID_CANCEL (Later)."""
+
+    def __init__(self, parent, release, *, current: str, can_install: bool):
+        super().__init__(parent, title="Update available")
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        intro = wx.StaticText(self, label=f"Version {release.version} is available. You have version {current}.")
+        sizer.Add(intro, 0, wx.ALL, 8)
+        notes_label = wx.StaticText(self, label="&What's new:")
+        self.notes = wx.TextCtrl(self, value=release.notes or "No notes for this version.", size=(460, 180),
+                                 style=wx.TE_MULTILINE | wx.TE_READONLY)
+        _row(sizer, notes_label, self.notes, 1)
+        if can_install:
+            self.primary = wx.Button(self, ID_INSTALL, "&Install now")
+        else:
+            # Running from source: the packaged app can't be swapped in here.
+            self.primary = wx.Button(self, ID_OPEN_PAGE, "&Open download page")
+        later = wx.Button(self, wx.ID_CANCEL, "&Later")
+        self.primary.SetDefault()
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        buttons.Add(self.primary, 0, wx.RIGHT, 8)
+        buttons.Add(later, 0)
+        sizer.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, 8)
+        self.primary.Bind(wx.EVT_BUTTON, lambda e: self.EndModal(self.primary.GetId()))
+        self.SetSizerAndFit(sizer)
+        self.CentreOnParent()
+        self.primary.SetFocus()

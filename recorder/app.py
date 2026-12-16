@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 import ctypes
+import datetime as dt
 import os
+import sys
 import threading
+import webbrowser
 from pathlib import Path
 
 import wx
 
-from . import __version__, convert, hotkeys, library, naming, settings as settings_mod
+from . import __version__, convert, hotkeys, library, naming, settings as settings_mod, updater
 from .features import ELAPSED_TIME, active_actions
 from .audio import Recorder, default_speaker_id, list_microphones, list_speakers
 from .cues import SAFETY_MARGIN, CuePlayer, cue_would_be_recorded
-from .dialogs import ID_DISCARD, ID_SAVE_AS, SaveDialog, SettingsDialog
+from .dialogs import (ID_DISCARD, ID_INSTALL, ID_OPEN_PAGE, ID_SAVE_AS, SaveDialog, SettingsDialog,
+                      UpdateDialog)
 from .session import Session
 from . import winaudio
 from .settings import APP_SOURCES, SOURCE_LABELS
@@ -39,6 +43,9 @@ class MainFrame(wx.Frame):
         self.recordings: list[library.Recording] = []
         self._list_generation = 0
         self._pending_index = 0  # list row to select when the selected file is gone
+        self._update_busy = False
+        self._progress: wx.GenericProgressDialog | None = None
+        self._install_cancel = threading.Event()
 
         self.CreateStatusBar()
         self._build_menu()
@@ -80,6 +87,7 @@ class MainFrame(wx.Frame):
 
         help_menu = wx.Menu()
         self.mi_keys = help_menu.Append(wx.ID_ANY, "&Keyboard shortcuts")
+        self.mi_updates = help_menu.Append(wx.ID_ANY, "Check for &updates...")
         help_menu.Append(wx.ID_ABOUT, "&About")
         bar.Append(help_menu, "&Help")
         self.SetMenuBar(bar)
@@ -95,6 +103,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, lambda e: self.choose_app(), self.mi_choose_app)
         self.Bind(wx.EVT_MENU, lambda e: self.show_shortcuts(), self.mi_keys)
         self.Bind(wx.EVT_MENU, lambda e: self.show_about(), id=wx.ID_ABOUT)
+        self.Bind(wx.EVT_MENU, lambda e: self.check_for_updates(manual=True), self.mi_updates)
 
     def _update_menu_labels(self) -> None:
         # Hotkeys go in the label text (not after \t) so wx doesn't try to parse them.
@@ -800,6 +809,145 @@ class MainFrame(wx.Frame):
                       "Sound cues were created with ElevenLabs during development.",
                       "About", wx.OK | wx.ICON_INFORMATION, self)
 
+    # ---------------------------------------------------------------- updates
+    def _tell(self, text: str, icon: int = wx.ICON_INFORMATION) -> None:
+        wx.MessageBox(text, APP_TITLE, wx.OK | icon, self)
+
+    def _other_window_open(self) -> bool:
+        return any(w is not self and w.IsShown() for w in wx.GetTopLevelWindows())
+
+    def _busy(self) -> bool:
+        return self.recorder.state != "idle" or bool(self.saving)
+
+    def auto_check_updates(self) -> None:
+        """The start-up check: at most once a day, and only if the setting is on."""
+        if not self.settings.check_updates or not updater.check_due(self.settings.last_update_check):
+            return
+        if self._other_window_open():  # e.g. the recovery question: try again shortly
+            wx.CallLater(5000, self.auto_check_updates)
+            return
+        self.check_for_updates(manual=False)
+
+    def check_for_updates(self, manual: bool) -> None:
+        if self._update_busy:
+            if manual:
+                self.set_status("Already checking for updates.")
+            return
+        self._update_busy = True
+        if manual:
+            self.set_status("Checking for updates...")
+
+        def work():
+            try:
+                release, error = updater.fetch_latest(), None
+            except updater.UpdateError as exc:
+                release, error = None, exc
+            wx.CallAfter(self._update_checked, release, error, manual)
+        threading.Thread(target=work, name="update-check", daemon=True).start()
+
+    def _update_checked(self, release, error, manual: bool) -> None:
+        self._update_busy = False
+        if error is not None:
+            if manual:
+                self.set_status("Couldn't check for updates.")
+                self._tell(f"Couldn't check for updates. {error}", wx.ICON_WARNING)
+            return
+        self.settings.last_update_check = dt.date.today().isoformat()
+        settings_mod.save(self.settings)
+        if not updater.is_newer(release.version, __version__):
+            if manual:
+                self.set_status("No update available.")
+                self._tell(f"You have the latest version, {__version__}.")
+            return
+        later = (f"Version {release.version} is available. To install it, use Help, Check for updates "
+                 "when you've finished recording.")
+        if self._busy():
+            self.set_status(later)
+            if manual:
+                self._tell(later)
+            return
+        if not manual and self._other_window_open():
+            self.set_status(later.replace("when you've finished recording", "when you're ready"))
+            return
+        self.offer_update(release)
+
+    def offer_update(self, release) -> None:
+        focus_before = wx.Window.FindFocus()
+        dlg = UpdateDialog(self, release, current=__version__, can_install=updater.can_install())
+        answer = dlg.ShowModal()
+        dlg.Destroy()
+        if answer == ID_INSTALL:
+            self.install_update(release)
+            return
+        if answer == ID_OPEN_PAGE:
+            webbrowser.open(release.page_url)
+            self.set_status("Opened the download page in your browser.")
+        else:
+            self.set_status("Update postponed. Use Help, Check for updates when you're ready.")
+        if focus_before:
+            focus_before.SetFocus()
+
+    def install_update(self, release) -> None:
+        if self._busy():
+            self._tell("Finish recording and saving first, then check for updates again.")
+            return
+        self._install_cancel.clear()
+        # The generic dialog, made of ordinary controls. The native one runs on its own
+        # thread and hung or crashed the app when it closed straight after.
+        self._progress = wx.GenericProgressDialog("Updating " + APP_TITLE, "Downloading the update...", maximum=100,
+                                           parent=self, style=wx.PD_APP_MODAL | wx.PD_CAN_ABORT)
+        self.set_status("Downloading the update...")
+        last = [-1]
+
+        def progress(percent: int) -> None:
+            if percent != last[0]:
+                last[0] = percent
+                wx.CallAfter(self._install_progress, percent)
+
+        def work():
+            new_app, error = None, None
+            try:
+                new_app = updater.prepare_update(release, updater.staging_dir(), progress=progress,
+                                                 cancelled=self._install_cancel.is_set)
+            except updater.UpdateCancelled:
+                error = ""
+            except updater.UpdateError as exc:
+                error = str(exc)
+            except OSError as exc:
+                error = f"The app folder can't be changed, so the update wasn't installed. ({exc})"
+            wx.CallAfter(self._install_done, new_app, error)
+        threading.Thread(target=work, name="update-download", daemon=True).start()
+
+    def _install_progress(self, percent: int) -> None:
+        if self._progress is None:
+            return
+        # Never send the maximum: at 100 the dialog waits for a Close press and
+        # everything behind it stalls. 100 means downloaded; checking comes next.
+        text = (f"Downloading the update, {percent} percent." if percent < 100
+                else "Checking the download and unpacking it...")
+        keep_going, _ = self._progress.Update(min(percent, 99), text)
+        if not keep_going:
+            self._install_cancel.set()
+
+    def _install_done(self, new_app, error) -> None:
+        if self._progress is not None:
+            self._progress.Destroy()
+            self._progress = None
+        if error == "":
+            self.set_status("Update cancelled.")
+            return
+        if error:
+            self.set_status("The update wasn't installed.")
+            self._tell(f"The update wasn't installed. {error}", wx.ICON_WARNING)
+            return
+        try:
+            updater.launch_swap(new_app)
+        except OSError as exc:
+            self._tell(f"The update wasn't installed. ({exc})", wx.ICON_WARNING)
+            return
+        self.set_status("Installing the update. The app will start again in a few seconds.")
+        wx.CallAfter(self.Close)
+
     # ---------------------------------------------------------------- shutdown
     def on_close(self, event: wx.CloseEvent) -> None:
         if self.saving and event.CanVeto():
@@ -832,6 +980,15 @@ def main() -> int:
     settings = settings_mod.load()
     frame = MainFrame(settings)
     frame.Show()
+    if "--updated" in sys.argv[1:]:
+        if updater.can_install():
+            updater.finish_update()
+        wx.CallAfter(frame._tell, f"{APP_TITLE} was updated to version {__version__}.")
+    elif "--update-failed" in sys.argv[1:]:
+        wx.CallAfter(frame._tell, "The update couldn't be installed, so the previous version was kept. "
+                     "You can try again from Help, Check for updates.", wx.ICON_WARNING)
+    else:
+        wx.CallLater(3000, frame.auto_check_updates)
     wx.CallAfter(frame.check_recovery)
     app.MainLoop()
     del checker

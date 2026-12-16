@@ -68,6 +68,8 @@ class Settings:
     hotkeys: dict = field(default_factory=lambda: dict(DEFAULT_HOTKEYS))
     app_exe: str = ""           # remembered app for the one-app sources, e.g. "firefox.exe"
     app_name: str = ""          # its spoken name, e.g. "Firefox"
+    check_updates: bool = True  # check GitHub for a new version when the app starts
+    last_update_check: str = "" # ISO date of the last successful check
 
     def normalised(self) -> "Settings":
         if self.format not in FORMATS:
@@ -78,9 +80,13 @@ class Settings:
         if isinstance(self.hotkeys, dict):
             hk.update({k: str(v) for k, v in self.hotkeys.items() if k in ACTIONS})
         self.hotkeys = hk
-        for name in ("destination", "mic_device", "loopback_device", "cue_device", "app_exe", "app_name"):
+        for name in ("destination", "mic_device", "loopback_device", "cue_device", "app_exe", "app_name",
+                     "last_update_check"):
             if not isinstance(getattr(self, name), str):
                 setattr(self, name, "")
+        for name in ("play_cues", "speak_time", "check_updates"):
+            if not isinstance(getattr(self, name), bool):
+                setattr(self, name, True)
         if not self.destination:
             self.destination = str(default_recordings_dir())
         return self

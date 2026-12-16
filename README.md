@@ -34,6 +34,14 @@ Record Anywhere is an audio recorder for Windows built for keyboard and screen r
 
 Get `RecordAnywhere-windows-x64.zip` from the Releases page, unzip it anywhere and run `RecordAnywhere.exe`. No installation or Python needed. Windows 10 or 11, 64-bit.
 
+## Updates
+
+- Help, Check for updates looks for a newer release on GitHub. It says when you're up to date, or shows what's new with Install now and Later.
+- The app also checks by itself when it starts, at most once a day. Turn this off in Settings with "Check for updates when the app starts". With no internet connection, the automatic check stays silent.
+- Install now downloads the new version, checks it against the release's checksum file, then restarts the app. Your settings and recordings are kept. If the new version can't start, the old one is put back.
+- Updates never happen while you're recording or a recording is being saved.
+- When running from source, the update dialog offers the download page instead of installing.
+
 ## Run from source
 
 Requirements: Python 3.13 and the packages in `requirements.txt` (`pip install -r requirements.txt`). ffmpeg on PATH is optional, for M4A and Opus.
@@ -68,6 +76,8 @@ pyinstaller --noconfirm RecordAnywhere.spec
 ```
 
 The app is written to `dist\RecordAnywhere`.
+
+Each release needs two files: `RecordAnywhere-windows-x64.zip` (the zipped `RecordAnywhere` folder) and `RecordAnywhere-windows-x64.zip.sha256` (its SHA-256 checksum). The updater refuses a release without the checksum file. Bump `__version__` in `recorder/__init__.py` and tag the release `v` plus that version.
 
 ## Credits
 
