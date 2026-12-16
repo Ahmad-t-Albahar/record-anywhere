@@ -170,3 +170,66 @@ def test_progress_never_reaches_the_maximum(frame):
         frame._progress = None
     assert calls[0] == (50, "Downloading the update, 50 percent.")
     assert calls[1][0] < 100 and "Checking" in calls[1][1]
+
+
+@pytest.fixture
+def inline_threads(monkeypatch):
+    """Run worker threads and wx.CallAfter straight away, so a test sees the whole flow."""
+    import threading
+
+    class Now:
+        def __init__(self, target, **kw):
+            self.target = target
+
+        def start(self):
+            self.target()
+    real_call_after = wx.CallAfter
+
+    def call_after(fn, *a):
+        # Only the test's own (inline) work runs at once; other threads still queue as usual.
+        if threading.current_thread() is threading.main_thread():
+            fn(*a)
+        else:
+            real_call_after(fn, *a)
+    monkeypatch.setattr(threading, "Thread", Now)
+    monkeypatch.setattr(wx, "CallAfter", call_after)
+
+
+def test_unexpected_check_failure_does_not_leave_the_check_stuck(frame, monkeypatch, inline_threads):
+    """Regression: an error that wasn't an UpdateError killed the thread; later checks said 'already checking'."""
+    def boom():
+        raise RuntimeError("surprise")
+    monkeypatch.setattr(updater, "fetch_latest", boom)
+    frame.check_for_updates(manual=True)
+    assert frame._update_busy is False
+    assert frame.told and "Couldn't check for updates" in frame.told[-1]
+
+
+def test_unexpected_install_failure_closes_the_progress_window(frame, monkeypatch, inline_threads):
+    """Regression: an unexpected error left the app-modal progress window up for good."""
+    def boom(*a, **k):
+        raise RuntimeError("surprise")
+    monkeypatch.setattr(updater, "prepare_update", boom)
+    monkeypatch.setattr(updater, "staging_dir", lambda: None)
+    monkeypatch.setattr(wx, "GenericProgressDialog", lambda *a, **k: type("P", (), {"Destroy": lambda s: None})())
+    frame.install_update(newer_release())
+    assert frame._progress is None
+    assert frame.told and "wasn't installed" in frame.told[-1]
+
+
+def test_install_waits_if_a_recording_started_during_the_download(frame, monkeypatch, tmp_path):
+    """Regression: the hotkeys work during the download, and the swap still ran mid-recording."""
+    swapped = []
+    monkeypatch.setattr(updater, "launch_swap", swapped.append)
+    staging = tmp_path / "App.update"
+    new_app = staging / "unpacked" / "App"
+    new_app.mkdir(parents=True)
+    monkeypatch.setattr(updater, "staging_dir", lambda: staging)
+    frame.recorder._state = "recording"
+    try:
+        frame._install_done(new_app, None)
+    finally:
+        frame.recorder._state = "idle"
+    assert swapped == []
+    assert not staging.exists()
+    assert "Check for updates" in frame.GetStatusBar().GetStatusText()

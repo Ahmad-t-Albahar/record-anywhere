@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import urllib.request
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -142,7 +144,7 @@ def fetch_latest(opener: Callable = urllib.request.urlopen) -> Release:
     try:
         with opener(_request(API_URL), timeout=TIMEOUT) as response:
             data = json.loads(response.read().decode("utf-8"))
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise UpdateError(f"Couldn't reach GitHub. Check the internet connection. ({exc})") from exc
     except ValueError as exc:
         raise UpdateError("GitHub sent an answer the app couldn't read.") from exc
@@ -205,14 +207,14 @@ def prepare_update(release: Release, staging: Path, *, progress: Callable[[int],
             with opener(_request(release.sha_url), timeout=TIMEOUT) as response:
                 expected = re.search(rb"[0-9a-fA-F]{64}", response.read())
             _download(release.zip_url, zip_path, opener, progress, cancelled)
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:
             raise UpdateError(f"The download failed. ({exc})") from exc
         if not expected or _sha256(zip_path) != expected.group().decode().lower():
             raise UpdateError("The download didn't pass its safety check, so it wasn't installed.")
         unpacked = staging / "unpacked"
         try:
             _safe_extract(zip_path, unpacked)
-        except zipfile.BadZipFile as exc:
+        except (zipfile.BadZipFile, NotImplementedError, EOFError, RuntimeError, zlib.error) as exc:
             raise UpdateError("The download is damaged.") from exc
         zip_path.unlink()
         found = [p.parent for p in unpacked.rglob(EXE_NAME)]

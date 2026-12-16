@@ -87,3 +87,28 @@ def test_library_lists_renames_and_skips_temp(tmp_path):
         library.rename(new, "Other")
     with pytest.raises(ValueError, match="can't contain"):
         library.rename(new, "a:b")
+
+
+def test_rename_that_only_changes_capitals(tmp_path):
+    """Regression: Windows paths compare without case, so this used to do nothing but report success."""
+    old = tmp_path / "meeting.flac"
+    old.write_bytes(b"x")
+    new = library.rename(old, "Meeting")
+    assert new.name == "Meeting.flac"
+    assert [p.name for p in tmp_path.iterdir()] == ["Meeting.flac"]
+
+
+def test_recycle_bin_warns_instead_of_deleting_for_good(tmp_path, monkeypatch):
+    """Regression: a file too big for the Bin, or on a drive without one, was deleted permanently and silently."""
+    import ctypes
+    seen = []
+
+    def fake(op):
+        seen.append(op._obj.fFlags)
+        return 0
+    monkeypatch.setattr(ctypes.windll.shell32, "SHFileOperationW", fake)
+    f = tmp_path / "a.wav"
+    f.write_bytes(b"x")
+    library.move_to_recycle_bin(f)
+    FOF_WANTNUKEWARNING = 0x4000
+    assert seen and seen[0] & FOF_WANTNUKEWARNING

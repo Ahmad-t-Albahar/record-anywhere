@@ -52,7 +52,7 @@ def rename(path: Path, new_stem: str) -> Path:
     if problem:
         raise ValueError(problem)
     target = path.with_name(new_stem.strip() + path.suffix)
-    if target == path:
+    if str(target) == str(path):  # not ==, which ignores case on Windows
         return path
     if target.exists() and target.resolve() != path.resolve():
         raise ValueError(f"A file named {target.name} already exists.")
@@ -79,13 +79,14 @@ _FOF_SILENT = 0x4
 _FOF_NOCONFIRMATION = 0x10
 _FOF_ALLOWUNDO = 0x40
 _FOF_NOERRORUI = 0x400
+_FOF_WANTNUKEWARNING = 0x4000  # ask before deleting for good when a file can't be recycled
 
 
 def move_to_recycle_bin(path: Path) -> None:
     op = _SHFILEOPSTRUCTW()
     op.wFunc = _FO_DELETE
     op.pFrom = str(path.resolve()) + "\0"  # double-null terminated list
-    op.fFlags = _FOF_ALLOWUNDO | _FOF_NOCONFIRMATION | _FOF_SILENT | _FOF_NOERRORUI
+    op.fFlags = _FOF_ALLOWUNDO | _FOF_NOCONFIRMATION | _FOF_SILENT | _FOF_NOERRORUI | _FOF_WANTNUKEWARNING
     result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     if result != 0 or op.fAnyOperationsAborted:
         raise OSError(f"Couldn't move {path.name} to the Recycle Bin (error {result}).")

@@ -208,3 +208,46 @@ def test_launch_swap_runs_helper_outside_the_app_folder(tmp_path, monkeypatch):
     assert (tmp_path / "RecordAnywhere.new" / "RecordAnywhere.exe").exists()
     assert not staging.exists()
     assert (tmp_path / "RecordAnywhere-update.ps1").exists()
+
+
+# ------------------------------------------------------------------ unexpected failures become UpdateError
+def broken_opener(exc):
+    def opener(request, timeout=None):
+        raise exc
+    return opener
+
+
+def test_fetch_latest_dropped_connection_is_an_update_error():
+    """Regression: IncompleteRead isn't an OSError, so it killed the check and left it 'already checking'."""
+    import http.client
+    with pytest.raises(up.UpdateError):
+        up.fetch_latest(opener=broken_opener(http.client.IncompleteRead(b"")))
+
+
+def test_prepare_update_dropped_download_is_an_update_error(tmp_path):
+    import http.client
+    data = make_zip()
+    rel = up.release_from_json(release_json())
+    opener = fake_opener({rel.sha_url: hashlib.sha256(data).hexdigest().encode()})
+
+    def flaky(request, timeout=None):
+        if request.full_url == rel.zip_url:
+            raise http.client.IncompleteRead(b"part")
+        return opener(request, timeout)
+    with pytest.raises(up.UpdateError):
+        up.prepare_update(rel, tmp_path / "staging", opener=flaky)
+    assert not (tmp_path / "staging").exists()
+
+
+@pytest.mark.parametrize("exc", [NotImplementedError("compression"), EOFError(), RuntimeError("zlib")])
+def test_prepare_update_unreadable_zip_is_an_update_error(tmp_path, monkeypatch, exc):
+    data = make_zip()
+    rel = up.release_from_json(release_json())
+    opener = fake_opener({rel.zip_url: data, rel.sha_url: hashlib.sha256(data).hexdigest().encode()})
+
+    def boom(*a, **k):
+        raise exc
+    monkeypatch.setattr(zipfile.ZipFile, "extractall", boom)
+    with pytest.raises(up.UpdateError):
+        up.prepare_update(rel, tmp_path / "staging", opener=opener)
+    assert not (tmp_path / "staging").exists()

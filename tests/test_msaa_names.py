@@ -16,6 +16,13 @@ ROLE_PUSHBUTTON, ROLE_LIST, ROLE_TEXT, ROLE_COMBOBOX, ROLE_CHECKBUTTON = 0x2B, 0
 
 
 ROLE_GROUPING, ROLE_RADIOBUTTON = 0x14, 0x2D
+VK_DOWN, WM_KEYDOWN, WM_KEYUP = 0x28, 0x100, 0x101
+
+
+def post_key(hwnd, vk):
+    """Queue a key press for one window, through the normal message loop."""
+    ctypes.windll.user32.PostMessageW(hwnd, WM_KEYDOWN, vk, 0x00500001)
+    ctypes.windll.user32.PostMessageW(hwnd, WM_KEYUP, vk, 0xC0500001)
 
 
 def msaa(window):
@@ -288,7 +295,9 @@ def test_format_radio_buttons_change_selection_with_arrow_keys(frame):
     seen = {}
     steps = [
         lambda: (ctypes.windll.user32.SetForegroundWindow(dlg.GetHandle()), dlg.fmt_ctrl.SetFocus()),
-        lambda: seen.update(active=dlg.IsActive()) or wx.UIActionSimulator().Char(wx.WXK_DOWN),
+        # Post the key to the focused control rather than simulating input, which would reach whatever
+        # window has focus on the user's screen.
+        lambda: seen.update(active=dlg.IsActive()) or post_key(ctypes.windll.user32.GetFocus(), VK_DOWN),
         lambda: seen.update(after=dlg.fmt_ctrl.GetStringSelection(), fmt=dlg._selected_format()),
         lambda: dlg.EndModal(wx.ID_CANCEL),
     ]

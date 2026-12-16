@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import datetime as dt
 import os
+import shutil
 import sys
 import threading
 import webbrowser
@@ -842,6 +843,8 @@ class MainFrame(wx.Frame):
                 release, error = updater.fetch_latest(), None
             except updater.UpdateError as exc:
                 release, error = None, exc
+            except Exception as exc:  # anything else must still end the check
+                release, error = None, updater.UpdateError(f"Something unexpected went wrong. ({exc})")
             wx.CallAfter(self._update_checked, release, error, manual)
         threading.Thread(target=work, name="update-check", daemon=True).start()
 
@@ -915,6 +918,8 @@ class MainFrame(wx.Frame):
                 error = str(exc)
             except OSError as exc:
                 error = f"The app folder can't be changed, so the update wasn't installed. ({exc})"
+            except Exception as exc:  # anything else must still close the progress window
+                error = f"Something unexpected went wrong. ({exc})"
             wx.CallAfter(self._install_done, new_app, error)
         threading.Thread(target=work, name="update-download", daemon=True).start()
 
@@ -939,6 +944,11 @@ class MainFrame(wx.Frame):
         if error:
             self.set_status("The update wasn't installed.")
             self._tell(f"The update wasn't installed. {error}", wx.ICON_WARNING)
+            return
+        if self._busy():  # the hotkeys still work during the download
+            shutil.rmtree(updater.staging_dir(), ignore_errors=True)
+            self.set_status("The update wasn't installed because a recording started. "
+                            "Use Help, Check for updates when you've finished recording.")
             return
         try:
             updater.launch_swap(new_app)
