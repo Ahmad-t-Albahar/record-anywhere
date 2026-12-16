@@ -1,0 +1,8 @@
+wxPython==4.2.5
+numpy>=2.0
+soundfile>=0.12
+SoundCard>=0.4.3
+comtypes>=1.4
+# tests
+pytest>=8
+# Optional, not a pip package: ffmpeg on PATH enables M4A and Opus.

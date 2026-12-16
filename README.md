@@ -1,0 +1,74 @@
+# Record Anywhere
+
+Record Anywhere (shown in the app as Accessible Recorder) is an audio recorder for Windows built for keyboard and screen reader use (tested with NVDA 2026.3). wxPython (Phoenix) GUI with native controls only.
+
+## Features
+
+- Global hotkeys that work from any program. Defaults:
+  - Ctrl+Alt+Shift+R: start recording
+  - Ctrl+Alt+Shift+P: pause or resume
+  - Ctrl+Alt+Shift+S: stop (opens the save dialog)
+  - Ctrl+Alt+Shift+N: split into a new part
+  - Ctrl+Alt+Shift+T: report elapsed time. **Switched off for now** while the feature is redesigned.
+    The code is kept; set `ELAPSED_TIME = True` in `recorder/features.py` to bring back the button,
+    menu item, hotkey, time cue and its Settings fields.
+- Tape-recorder sound cues for start, pause, resume, stop and split (plus time, when switched on). They're kept out of the recording: capture skips the cue's length after start and resume, and splits leave a short gap when the cue would play on the device being recorded.
+- Sources: microphone, computer sound (WASAPI loopback) or both mixed, with device selection.
+- **One app's sound** (optionally mixed with the microphone): records only the app you choose, plus any helper
+  programs it starts, using Windows' per-app capture (Windows 10 version 2004 or later; no extra packages).
+  - Choose the app in Settings (Choose app) or from Recording, Choose app to record. The list shows apps that have
+    used sound, with those playing now first; press Refresh if one is missing.
+  - The choice is remembered by program name. If that program isn't running when you press Start, the list opens.
+  - The recorder's own sound cues, NVDA speech and other apps are not recorded in this mode.
+  - If the app closes while recording, the status bar says so and the recording continues (silently) until you stop.
+  - Several running copies of the same program appear as one entry.
+- Split into numbered parts ("Name part 1", "Name part 2").
+- Crash-safe: audio goes straight to disk as raw PCM. After a crash, the next start offers to recover it.
+- Save dialog: name pre-filled with date and time, then format (WAV, FLAC, MP3, OGG, plus M4A and Opus when ffmpeg is on PATH). Choose Save, Save as, Discard (with confirmation) or Decide later.
+- Recordings list (native report list): Enter plays, F2 renames, Delete moves to the Recycle Bin, Ctrl+C copies the path, and the Applications key opens an actions menu.
+- Only the buttons that can act are shown. When a button disappears, focus moves to its replacement.
+- State is in the status bar: NVDA+Shift+End (laptop layout) or NVDA+End (desktop layout).
+- Settings are saved in `%APPDATA%\AccessibleRecorder\settings.json`. Unsaved and interrupted sessions live in `%APPDATA%\AccessibleRecorder\sessions`.
+
+## Download
+
+Get `RecordAnywhere-windows-x64.zip` from the Releases page, unzip it anywhere and run `RecordAnywhere.exe`. No installation or Python needed. Windows 10 or 11, 64-bit.
+
+## Run from source
+
+Requirements: Python 3.13 and the packages in `requirements.txt` (`pip install -r requirements.txt`). ffmpeg on PATH is optional, for M4A and Opus.
+
+```
+python -m recorder
+```
+
+Or double-click `run.pyw` for no console window.
+
+## Tests
+
+```
+python -m pytest -q tests
+```
+
+- Unit tests: hotkeys, naming, settings, sessions and crash recovery, the capture engine with fake devices, mixing, conversion to every format, the library and the cue rules.
+- MSAA tests: accessible names, roles and tab order of every window, unique Alt shortcuts, radio-button arrow keys, and focus repair.
+- Opt-in desktop test: it takes over the screen for about 15 seconds.
+- Opt-in audio test: `RECORDER_AUDIO_TESTS=1` plays two quiet tones and checks that only the chosen app is recorded.
+
+```
+set RECORDER_DESKTOP_TESTS=1
+python -m pytest -q tests -k background
+```
+
+## Build
+
+```
+pip install pyinstaller
+pyinstaller --noconfirm RecordAnywhere.spec
+```
+
+The app is written to `dist\RecordAnywhere`.
+
+## Credits
+
+The sound cues were created with ElevenLabs sound effects.
