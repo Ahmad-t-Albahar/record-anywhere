@@ -44,7 +44,7 @@ Get `RecordAnywhere-windows-x64.zip` from the Releases page, unzip it anywhere a
 
 ## Run from source
 
-Requirements: Python 3.13 and the packages in `requirements.txt` (`pip install -r requirements.txt`). ffmpeg on PATH is optional, for M4A and Opus.
+Requirements: Python 3.15 and the packages in `requirements.txt` (`pip install -r requirements.txt`). ffmpeg on PATH is optional, for M4A and Opus.
 
 ```
 python -m recorder

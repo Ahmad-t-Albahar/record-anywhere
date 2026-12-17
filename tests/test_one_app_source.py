@@ -316,13 +316,16 @@ def test_real_capture_records_only_the_chosen_app():
     a = subprocess.Popen([sys.executable, "-c", TONE, "440"], env=env)
     b = subprocess.Popen([sys.executable, "-c", TONE, "880"], env=env)
     try:
-        apps = {}
+        apps, listed = {}, []
         end = time.monotonic() + 5
         # One entry per program: the two tone processes are both python.exe, so they share one entry.
-        while time.monotonic() < end and not {a.pid, b.pid} & set(apps):
+        # Wait until it is playing: a session is briefly listed as inactive before its sound starts,
+        # and in a virtual environment (python.exe is a launcher that starts the real interpreter
+        # as a child process) the first look often lands in that gap.
+        while time.monotonic() < end and not (listed and all(app.playing for app in listed)):
             time.sleep(0.25)
             apps = {app.pid: app for app in winaudio.list_audio_apps()}
-        listed = [app for pid, app in apps.items() if pid in (a.pid, b.pid)]
+            listed = [app for pid, app in apps.items() if pid in (a.pid, b.pid)]
         assert len(listed) == 1 and listed[0].playing and listed[0].exe.lower() == "python.exe", apps
         assert os.getpid() not in apps          # the recorder never lists itself
         results = {}

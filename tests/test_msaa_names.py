@@ -20,9 +20,15 @@ VK_DOWN, WM_KEYDOWN, WM_KEYUP = 0x28, 0x100, 0x101
 
 
 def post_key(hwnd, vk):
-    """Queue a key press for one window, through the normal message loop."""
-    ctypes.windll.user32.PostMessageW(hwnd, WM_KEYDOWN, vk, 0x00500001)
-    ctypes.windll.user32.PostMessageW(hwnd, WM_KEYUP, vk, 0xC0500001)
+    """Queue a key press for one window, through the normal message loop.
+
+    The flags match a real Down Arrow press: repeat count 1, scan code 0x50 and the
+    extended-key bit, which wxPython 4.4 checks to tell the arrow keys from the keypad.
+    """
+    scan = ctypes.windll.user32.MapVirtualKeyW(vk, 0)  # MAPVK_VK_TO_VSC
+    lparam = 1 | scan << 16 | 1 << 24
+    ctypes.windll.user32.PostMessageW(hwnd, WM_KEYDOWN, vk, lparam)
+    ctypes.windll.user32.PostMessageW(hwnd, WM_KEYUP, vk, lparam | 0xC0000000)
 
 
 def msaa(window):

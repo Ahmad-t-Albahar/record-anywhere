@@ -1,4 +1,4 @@
-wxPython==4.2.5
+wxPython==4.4.0
 numpy>=2.0
 soundfile>=0.12
 SoundCard>=0.4.3
