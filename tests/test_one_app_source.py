@@ -274,6 +274,9 @@ def test_choose_app_button_shows_only_for_one_app_sources(frame, monkeypatch):
         dlg.on_ok(None)
         assert (dlg.result.source, dlg.result.app_exe, dlg.result.app_name) == ("app", "firefox.exe", "Firefox")
     finally:
+        # SetSelection also queues a native radio-button click; handle it while the
+        # dialog still exists, not after Destroy() (it raised "object has been deleted").
+        wx.GetApp().Yield(True)
         dlg.Destroy()
 
 
