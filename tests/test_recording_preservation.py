@@ -126,12 +126,17 @@ def app(wx_app, appdata, tmp_path, monkeypatch):
     from recorder.settings import Settings
     f = MainFrame(Settings(destination=str(tmp_path / "rec")), register_hotkeys=False)
 
-    class Now:  # run worker threads straight away, so a test sees the whole flow
-        def __init__(self, target, **kw):
-            self.target = target
+    class Now:
+        def __init__(self, target):
+            self.start = target
+    real_thread = threading.Thread
 
-        def start(self):
-            self.target()
+    def thread(*a, name=None, **k):
+        """Run the app's own workers straight away, so a test sees the whole flow.
+
+        Other threads stay real: on Windows, subprocess reads ffmpeg's output with them.
+        """
+        return Now(k["target"]) if name in ("save", "list") else real_thread(*a, name=name, **k)
     real_call_after = wx.CallAfter
 
     def call_after(fn, *a, **k):
@@ -140,7 +145,7 @@ def app(wx_app, appdata, tmp_path, monkeypatch):
         else:
             real_call_after(fn, *a, **k)
     with monkeypatch.context() as m:
-        m.setattr(threading, "Thread", Now)
+        m.setattr(threading, "Thread", thread)
         m.setattr(wx, "CallAfter", call_after)
         yield App(f, m, tmp_path)
     f.cues.close()
