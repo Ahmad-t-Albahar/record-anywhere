@@ -48,7 +48,7 @@ class SaveDialog(wx.Dialog):
 
     def __init__(self, parent, *, started, duration: float, parts: int,
                  destination: str, default_format: str, formats: list[str],
-                 missing_ffmpeg: bool, title: str = "Save recording"):
+                 missing_ffmpeg: bool, title: str = "Save recording", problems: list[str] | None = None):
         super().__init__(parent, title=title)
         self.formats = formats
         self.parts = parts
@@ -57,7 +57,10 @@ class SaveDialog(wx.Dialog):
         self.fmt = ""
         self.path: Path | None = None
 
-        details = [
+        details = []
+        if problems:
+            details = [*problems, "Only the parts that can be read are saved now, and the original recording is kept."]
+        details += [
             f"Length: {naming.spoken_duration(duration)}.",
             f"Parts: {parts}." + (" Each part is saved as its own numbered file." if parts > 1 else ""),
             f"Started: {started:%d %B %Y at %H:%M}.",

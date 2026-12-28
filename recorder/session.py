@@ -3,8 +3,11 @@
 While recording, audio goes straight to disk as raw 16-bit PCM part files
 (part001.raw, part002.raw ...) next to a small session.json describing the
 format. Raw PCM has no header to finalise, so whatever reached the disk before
-a crash is playable after recovery. A session folder is deleted only after its
-parts have been saved in the chosen format, or the user discards it.
+a crash is playable after recovery.
+
+A session folder is deleted only when every part was saved and the saved files
+were checked, when the user confirms discarding it, or when it holds no audio at
+all. A part that can't be looked at is never taken for an empty one: see scan().
 """
 from __future__ import annotations
 
@@ -14,9 +17,28 @@ import os
 import shutil
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 SAMPLE_BYTES = 2  # int16
+TRASH_SUFFIX = ".deleting"  # a session folder that is already saved or discarded
+
+
+@dataclass(frozen=True)
+class Part:
+    """One raw part with audio in it, or one that couldn't be checked (problem says why)."""
+    path: Path
+    frames: int = 0
+    problem: str = ""
+
+
+def reason(exc: BaseException) -> str:
+    """A short cause for a message: 'Access is denied' rather than the errno and path."""
+    return (getattr(exc, "strerror", None) or str(exc) or type(exc).__name__).rstrip(".")
+
+
+def _is_raw_part(name: str) -> bool:
+    return name.startswith("part") and name.endswith(".raw")
 
 
 class Session:
@@ -48,24 +70,48 @@ class Session:
 
     @classmethod
     def load(cls, folder: Path) -> "Session | None":
-        try:
-            meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
-            int(meta["samplerate"]), int(meta["channels"]), list(meta["parts"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-        return cls(folder, meta)
+        # The .tmp copy is only there if the app or the PC died while updating session.json.
+        for name in ("session.json", "session.json.tmp"):
+            try:
+                meta = json.loads((folder / name).read_text(encoding="utf-8"))
+                if (int(meta["samplerate"]) > 0 and int(meta["channels"]) > 0
+                        and all(isinstance(p, str) for p in list(meta["parts"]))):
+                    return cls(folder, meta)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        return None
+
+    @staticmethod
+    def _folders(root: Path) -> list[Path]:
+        if not root.is_dir():
+            return []
+        return [c for c in sorted(root.iterdir()) if c.is_dir() and not c.name.endswith(TRASH_SUFFIX)]
 
     @staticmethod
     def find_all(root: Path) -> list["Session"]:
-        if not root.is_dir():
-            return []
+        return [s for s in map(Session.load, Session._folders(root)) if s is not None]
+
+    @staticmethod
+    def find_unreadable(root: Path) -> list[Path]:
+        """Folders that hold audio, or can't be opened, but whose session.json can't be read."""
         found = []
-        for child in sorted(root.iterdir()):
-            if child.is_dir():
-                s = Session.load(child)
-                if s is not None:
-                    found.append(s)
+        for folder in Session._folders(root):
+            if Session.load(folder) is None:
+                try:
+                    if not any(_is_raw_part(n) for n in os.listdir(folder)):
+                        continue
+                except OSError:
+                    pass
+                found.append(folder)
         return found
+
+    @staticmethod
+    def empty_trash(root: Path) -> None:
+        """Finish deleting sessions whose clean-up was cut short (see delete)."""
+        if root.is_dir():
+            for child in root.iterdir():
+                if child.name.endswith(TRASH_SUFFIX):
+                    shutil.rmtree(child, ignore_errors=True)
 
     # ---- properties -------------------------------------------------------------
     @property
@@ -87,33 +133,49 @@ class Session:
     def state(self) -> str:
         return self.meta.get("state", "recording")
 
-    def part_paths(self) -> list[Path]:
-        """Parts that contain at least one whole frame."""
-        frame = self.channels * SAMPLE_BYTES
-        paths = []
-        for name in self.meta["parts"]:
-            p = self.folder / name
-            try:
-                if p.stat().st_size >= frame:
-                    paths.append(p)
-            except OSError:
-                pass
-        return paths
+    def scan(self) -> list[Part]:
+        """Every part that has audio or might have; an empty list means there is truly none.
 
-    def part_frames(self, path: Path) -> int:
-        return path.stat().st_size // (self.channels * SAMPLE_BYTES)
+        Parts known to be shorter than one frame are left out. A part that is
+        missing or can't be examined is returned with a problem, and so is a raw
+        file on disk that session.json doesn't list (it may not have been updated
+        before a power cut), so that nothing is deleted without being saved.
+        """
+        names = list(self.meta["parts"])
+        try:
+            extra = [n for n in os.listdir(self.folder) if _is_raw_part(n) and n not in names]
+            names += sorted(extra, key=lambda n: (len(n), n))
+        except OSError as exc:  # there may be parts nobody knows about
+            return [Part(self.folder, problem=reason(exc))]
+        parts = []
+        frame = self.channels * SAMPLE_BYTES
+        for name in names:
+            path = self.folder / name
+            try:
+                size = path.stat().st_size
+            except OSError as exc:
+                parts.append(Part(path, problem=reason(exc)))
+                continue
+            if size >= frame:
+                parts.append(Part(path, size // frame))
+        return parts
+
+    def part_paths(self) -> list[Path]:
+        """Parts that contain at least one whole frame and can be examined now."""
+        return [p.path for p in self.scan() if not p.problem]
 
     def duration(self) -> float:
-        return sum(self.part_frames(p) for p in self.part_paths()) / self.samplerate
+        return sum(p.frames for p in self.scan()) / self.samplerate
 
     # ---- writing (called from the writer thread only) ----------------------------
     def open_part(self) -> Path:
         self.close_part()
         name = f"part{len(self.meta['parts']) + 1:03d}.raw"
+        path = self.folder / name
+        # The file first: a crash in between leaves an extra file, not a listed part that is missing.
+        self._fh = open(path, "ab", buffering=0)
         self.meta["parts"].append(name)
         self._save_meta()
-        path = self.folder / name
-        self._fh = open(path, "ab", buffering=0)
         return path
 
     def write(self, pcm: bytes) -> None:
@@ -138,15 +200,40 @@ class Session:
         return self._fh is not None
 
     def mark_stopped(self) -> None:
-        self.close_part()
         self.meta["state"] = "stopped"
-        self._save_meta()
+        try:
+            self.close_part()
+            self._save_meta()
+        except OSError:
+            pass  # e.g. a full disk: the audio is there and must still be offered for saving
 
-    def delete(self) -> None:
+    def delete(self) -> str:
+        """Delete the session: only after a checked save, a confirmed discard, or if it is empty.
+
+        The folder is renamed first, which works for all of it or none of it, so a
+        file held by another program can't leave half a recording behind.
+        Returns "deleted", "kept" (nothing was touched) or "leftover" (it is no longer
+        a recording, and empty_trash removes the rest at the next start).
+        """
         self.close_part()
-        shutil.rmtree(self.folder, ignore_errors=True)
+        trash = self.folder.with_name(self.folder.name + TRASH_SUFFIX)
+        for attempt in range(3):
+            try:
+                os.rename(self.folder, trash)
+                break
+            except FileNotFoundError:
+                return "deleted"
+            except OSError:  # often a virus scanner or the search indexer, gone in a moment
+                if attempt == 2:
+                    return "kept"
+                time.sleep(0.1)
+        shutil.rmtree(trash, ignore_errors=True)
+        return "leftover" if trash.exists() else "deleted"
 
     def _save_meta(self) -> None:
         tmp = self.folder / "session.json.tmp"
-        tmp.write_text(json.dumps(self.meta, indent=1), encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(self.meta, fh, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, self.folder / "session.json")

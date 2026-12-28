@@ -24,6 +24,7 @@ Record Anywhere is an audio recorder for Windows built for keyboard and screen r
   - Several running copies of the same program appear as one entry.
 - Split into numbered parts ("Name part 1", "Name part 2").
 - Crash-safe: audio goes straight to disk as raw PCM. After a crash, the next start offers to recover it.
+- The original stays until it's safe: it's deleted only when every part has been saved, reopened and checked, or when you confirm Discard. WAV and FLAC are compared sample by sample; for the other formats the length is checked. If a part can't be read or saved, the app says which, saves the rest and keeps the original so you can try again.
 - Save dialog: name pre-filled with date and time, then format (WAV, FLAC, MP3, OGG, plus M4A and Opus when ffmpeg is on PATH). Choose Save, Save as, Discard (with confirmation) or Decide later.
 - Recordings list (native report list): Enter plays, F2 renames, Delete moves to the Recycle Bin, Ctrl+C copies the path, and the Applications key opens an actions menu.
 - Only the buttons that can act are shown. When a button disappears, focus moves to its replacement.
@@ -58,6 +59,7 @@ Or double-click `run.pyw` for no console window.
 python -m pytest -q tests
 ```
 
+- Recording preservation tests: blocked, missing and unlisted parts, failed and shortened saves, restarts, discards and failed clean-up, through the app's own save and recovery code with made-up audio.
 - Unit tests: hotkeys, naming, settings, sessions and crash recovery, the capture engine with fake devices, mixing, conversion to every format, the library and the cue rules.
 - MSAA tests: accessible names, roles and tab order of every window, unique Alt shortcuts, radio-button arrow keys, and focus repair.
 - Opt-in desktop test: it takes over the screen for about 15 seconds.

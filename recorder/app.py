@@ -23,6 +23,7 @@ from . import winaudio
 from .settings import APP_SOURCES, SOURCE_LABELS
 
 APP_TITLE = "Record Anywhere"
+KEPT = "The app has kept the original recording as it was. Try again from the Recording menu, Save unsaved recordings."
 HOTKEY_BASE_ID = 0xB000
 MOD_NOREPEAT = 0x4000
 ERROR_HOTKEY_ALREADY_REGISTERED = 1409
@@ -502,14 +503,22 @@ class MainFrame(wx.Frame):
     def offer_save(self, session: Session, title: str = "Save recording") -> None:
         if session.folder in self.saving:
             return
-        parts = session.part_paths()
+        parts = session.scan()
         if not parts:
             session.delete()
             self.set_status("Nothing was recorded, so there is nothing to save.")
             return
+        problems = convert.describe_problems(parts)
+        if len(problems) == len(parts):  # it may only be locked or out of reach for now
+            self._bring_to_front()
+            self.set_status("The recording can't be read right now. It is still kept.")
+            wx.MessageBox("The recording can't be read right now, so it can't be saved yet.\n\n"
+                          + "\n".join(problems) + f"\n\n{KEPT}", title, wx.OK | wx.ICON_WARNING, self)
+            return
         self._bring_to_front()
         focus_before = wx.Window.FindFocus()
         dlg = SaveDialog(self, started=session.started, duration=session.duration(), parts=len(parts),
+                         problems=problems,
                          destination=self.settings.destination, default_format=self.settings.format,
                          formats=self.formats, missing_ffmpeg=self.ffmpeg is None, title=title)
         result = dlg.ShowModal()
@@ -530,38 +539,66 @@ class MainFrame(wx.Frame):
         elif result == ID_SAVE_AS:
             self._start_save(session, path.parent, name, fmt, path)
         elif result == ID_DISCARD:
-            session.delete()
-            self.set_status("Recording discarded.")
+            self._discard(session, "Recording discarded.")
         else:
             self.set_status("Recording kept for later. Save it from the Recording menu, Save unsaved recordings.")
 
+    def _discard(self, session: Session, done: str) -> None:
+        """Delete a recording the user has just confirmed discarding, and say how it went."""
+        result = session.delete()
+        if result == "deleted":
+            self.set_status(done)
+            return
+        if result == "kept":
+            text = ("The recording couldn't be discarded because another program is using it. "
+                    "It is still listed under Save unsaved recordings.")
+        else:
+            text = ("The recording was discarded, but some of its files are in use. "
+                    "They will be deleted the next time the app starts.")
+        self.set_status(text)
+        wx.MessageBox(text, "Discard recording", wx.OK | wx.ICON_WARNING, self)
+
     def _start_save(self, session: Session, folder: Path, name: str, fmt: str, explicit: Path | None):
+        if session.folder in self.saving:
+            return
         self.saving.add(session.folder)
-        count = len(session.part_paths())
+        count = len(session.scan())
         self.set_status(f"Saving {count} part{'s' if count > 1 else ''} as {fmt.upper()}...")
 
         def work():
             try:
                 written = convert.save_session(session, folder, name, fmt, self.ffmpeg,
                                                explicit_first=explicit)
-                session.delete()
-                wx.CallAfter(self._save_done, session, written, None)
+                # Every part was saved, reopened and checked: only now may the original go.
+                wx.CallAfter(self._save_done, session, written, None, session.delete())
             except Exception as exc:
-                wx.CallAfter(self._save_done, session, [], exc)
+                wx.CallAfter(self._save_done, session, getattr(exc, "written", []), exc)
 
         threading.Thread(target=work, name="save", daemon=True).start()
 
-    def _save_done(self, session: Session, written: list[Path], error: Exception | None) -> None:
+    def _save_done(self, session: Session, written: list[Path], error: Exception | None,
+                   cleanup: str = "deleted") -> None:
         self.saving.discard(session.folder)
-        if error is not None:
-            self.set_status(f"Saving failed: {error}")
-            wx.MessageBox(f"Saving failed.\n\n{error}\n\nThe recording is still kept. "
-                          "Try again from the Recording menu, Save unsaved recordings.",
-                          "Save error", wx.OK | wx.ICON_ERROR, self)
-            return
         names = ", ".join(p.name for p in written)
-        self.set_status(f"Saved {names} in {written[0].parent}.")
+        if error is not None:
+            if written:
+                self.set_status(f"Only part of the recording was saved: {names}. The original is still kept.")
+                wx.MessageBox(f"Only part of the recording was saved.\n\nSaved: {names}.\n{error}\n\n{KEPT}",
+                              "Save error", wx.OK | wx.ICON_ERROR, self)
+                self.refresh_list(select=written[0])
+                return
+            self.set_status("Saving failed: " + str(error).replace("\n", " "))
+            wx.MessageBox(f"Saving failed.\n\n{error}\n\n{KEPT}", "Save error", wx.OK | wx.ICON_ERROR, self)
+            return
+        rest = (" Some temporary files are in use and will be deleted the next time the app starts."
+                if cleanup == "leftover" else "")
+        self.set_status(f"Saved {names} in {written[0].parent}.{rest}")
         self.refresh_list(select=written[0])
+        if cleanup == "kept":
+            wx.MessageBox(f"The recording was saved: {names}.\n\nThe app's own copy couldn't be removed because "
+                          "another program is using it, so the recording is still listed under Save unsaved "
+                          "recordings. You can discard it there.", "Recording saved",
+                          wx.OK | wx.ICON_INFORMATION, self)
 
     def unsaved_sessions(self) -> list[Session]:
         active = self.recorder.session.folder if self.recorder.session else None
@@ -570,25 +607,39 @@ class MainFrame(wx.Frame):
 
     def save_pending(self) -> None:
         pending = self.unsaved_sessions()
-        if not pending:
+        unreadable = Session.find_unreadable(self.sessions_root)
+        if unreadable:
+            self.set_status("Some unsaved recordings can't be opened. They are still kept.")
+            wx.MessageBox("These unsaved recordings can't be opened, because their details file can't be read. "
+                          "Nothing has been deleted.\n\n" + "\n".join(map(str, unreadable)),
+                          "Save unsaved recordings", wx.OK | wx.ICON_WARNING, self)
+        elif not pending:
             self.set_status("There are no unsaved recordings.")
             wx.MessageBox("There are no unsaved recordings.", "Save unsaved recordings",
                           wx.OK | wx.ICON_INFORMATION, self)
-            return
         for i, s in enumerate(pending, start=1):
+            if not s.folder.exists():
+                continue  # saved or discarded while an earlier one was being handled
             self.offer_save(s, title=f"Save unsaved recording {i} of {len(pending)}")
 
     def check_recovery(self) -> None:
+        Session.empty_trash(self.sessions_root)
+        if Session.find_unreadable(self.sessions_root):
+            self.set_status("Some unsaved recordings can't be opened. They are still kept. "
+                            "For details, use the Recording menu, Save unsaved recordings.")
         pending = self.unsaved_sessions()
         for s in pending:
-            parts = s.part_paths()
+            if s.folder in self.saving or not s.folder.exists():
+                continue  # dealt with while an earlier question was open
+            parts = s.scan()
             if not parts:
                 s.delete()
                 continue
             kind = "An interrupted recording" if s.state == "recording" else "An unsaved recording"
+            problems = "".join(f"{p}\n" for p in convert.describe_problems(parts))
             msg = (f"{kind} from {s.started:%d %B %Y at %H:%M} was found: "
                    f"{len(parts)} part{'s' if len(parts) > 1 else ''}, "
-                   f"{naming.spoken_duration(s.duration())}.\n\n"
+                   f"{naming.spoken_duration(s.duration())}{' that can be read' if problems else ''}.\n{problems}\n"
                    "Recover it now? Choose Later to keep it for next time.")
             dlg = wx.MessageDialog(self, msg, "Recover recording",
                                    wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION)
@@ -601,8 +652,7 @@ class MainFrame(wx.Frame):
                 if wx.MessageBox("Discard this recording permanently? It can't be recovered.",
                                  "Discard recording", wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
                                  self) == wx.YES:
-                    s.delete()
-                    self.set_status("Recovered recording discarded.")
+                    self._discard(s, "Recovered recording discarded.")
             else:
                 self.set_status("Unsaved recording kept. Save it from the Recording menu.")
 
