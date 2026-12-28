@@ -34,7 +34,7 @@ def test_every_format_round_trips(tmp_path, fmt):
     for p in written:
         d = convert.audio_duration(p)
         assert d == pytest.approx(0.5, abs=0.1), (p, d)
-    assert not list(out.glob("*.saving.*"))
+    assert sorted(out.iterdir()) == sorted(written)  # no temporary file left
 
 
 def test_wav_is_bit_exact(tmp_path):
@@ -76,7 +76,7 @@ def test_empty_session_is_an_error(tmp_path):
 
 def test_library_lists_renames_and_skips_temp(tmp_path):
     (tmp_path / "b.mp3").write_bytes(b"x")
-    (tmp_path / "a.saving.mp3").write_bytes(b"x")
+    (tmp_path / "ra-saving-0123456789abcdef.mp3").write_bytes(b"x")
     (tmp_path / "notes.txt").write_text("x")
     items = library.list_recordings(tmp_path)
     assert [r.path.name for r in items] == ["b.mp3"]
