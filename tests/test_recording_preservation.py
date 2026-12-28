@@ -5,6 +5,7 @@ save_pending, check_recovery) on real session folders filled with made-up audio.
 windows themselves are answered by the test. They say nothing about NVDA or focus.
 """
 import errno
+import itertools
 import json
 import os
 import threading
@@ -187,6 +188,12 @@ class BrokenSoundFile:
         monkeypatch.setattr(convert.sf, "SoundFile", opener)
 
 
+def second_only():
+    """Matches only the second file opened: the output of part 2, whatever it's called for now."""
+    count = itertools.count(1)
+    return lambda path: next(count) == 2
+
+
 def disk_full(f):
     def write(data):
         raise OSError(errno.ENOSPC, "No space left on device")
@@ -301,14 +308,14 @@ def test_empty_part_beside_real_audio_does_not_block_the_save(app):
 
 
 # ---------------------------------------------------------------- the save itself fails
-@pytest.mark.parametrize("how, when, name", [
-    (disk_full, "w", "part 2"), (silently_loses_audio, "w", "part 2"),
-    (read_error, "r", "part002"), (reads_short, "r", "part002")])
-def test_failed_or_short_second_part_keeps_the_original(app, monkeypatch, how, when, name):
+@pytest.mark.parametrize("how, when", [
+    (disk_full, "w"), (silently_loses_audio, "w"), (read_error, "r"), (reads_short, "r")])
+def test_failed_or_short_second_part_keeps_the_original(app, monkeypatch, how, when):
     s = make_session(app.frame, 440, 660)
     before = snapshot(s.folder)
     with monkeypatch.context() as m:
-        BrokenSoundFile(m, lambda path: name in path, how, when)
+        part_2 = second_only() if when == "w" else lambda path: "part002" in path
+        BrokenSoundFile(m, part_2, how, when)
         app.frame.offer_save(s)
     assert snapshot(s.folder) == before and not app.claimed_success()
     assert app.outputs == ["Talk part 1.wav"]  # no broken or half-written part 2
@@ -366,6 +373,120 @@ def test_original_that_grows_during_the_save_is_kept(app, monkeypatch):
     assert snapshot(s.folder).get("part002.raw") == tone(660)
     assert (s.folder / "part001.raw").read_bytes() == tone(440)
     assert not app.claimed_success() and len(app.boxes) == 1
+
+
+# ---------------------------------------------------------------- unfinished files
+def leftovers(folder):
+    return [p.name for p in folder.iterdir() if p.name.startswith("ra-saving-")]
+
+
+def make_wav(path, freq):
+    """A finished recording that happens to have '.saving' in its name."""
+    path.parent.mkdir(exist_ok=True)
+    data = np.frombuffer(tone(freq), "<i2").reshape(-1, CH)
+    with sf.SoundFile(path, "w", samplerate=SR, channels=CH, format="WAV", subtype="PCM_16") as f:
+        f.write(data)
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("outcome", ["saved", "failed", "retried"])
+@pytest.mark.parametrize("freqs, names", [
+    ((440,), ["Interview.saving.wav"]),
+    ((440, 660), ["Interview part 1.saving.wav", "Interview part 2.saving.wav"])])
+def test_recording_with_saving_in_its_name_is_never_touched(app, monkeypatch, outcome, freqs, names):
+    """Regression: saving Interview.wav used Interview.saving.wav as its temporary file, so an
+    existing recording with that name was overwritten, and deleted if the save failed."""
+    mine = {n: make_wav(app.out / n, 880) for n in names}
+    s = make_session(app.frame, *freqs)
+    before = snapshot(s.folder)
+    app.save_answer = (wx.ID_SAVE, "Interview", "wav", None)
+    if outcome != "saved":
+        with monkeypatch.context() as m:
+            BrokenSoundFile(m, lambda path: True, disk_full)
+            app.frame.offer_save(s)
+        assert app.outputs == sorted(names) and snapshot(s.folder) == before
+    if outcome != "failed":
+        app.boxes.clear()
+        app.frame.offer_save(s)
+        assert app.claimed_success() and not app.boxes and len(app.outputs) == 2 * len(freqs)
+    assert {n: (app.out / n).read_bytes() for n in names} == mine
+    assert not leftovers(app.out)
+
+
+def test_recording_with_saving_in_its_name_is_listed(app):
+    from recorder import library
+    make_wav(app.out / "Interview.saving.wav", 880)
+    (app.out / "ra-saving-0123456789abcdef.wav").write_bytes(b"a save in progress")
+    assert [r.path.name for r in library.list_recordings(app.out)] == ["Interview.saving.wav"]
+
+
+def test_temporary_file_never_replaces_a_file_that_is_there(app, monkeypatch):
+    from recorder import naming
+    taken = app.out / "ra-saving-0000000000000000.wav"
+    app.out.mkdir()
+    taken.write_bytes(b"not mine")
+    tokens = iter(["0" * 16, "1" * 16])
+    monkeypatch.setattr(naming.secrets, "token_hex", lambda n: next(tokens))
+    s = make_session(app.frame, 440)
+    app.frame.offer_save(s)
+    assert taken.read_bytes() == b"not mine" and app.outputs == ["Talk.wav", taken.name]
+
+
+class Killed(BaseException):
+    """The app dies here: no 'except Exception' clean-up runs."""
+
+
+@pytest.mark.parametrize("then", ["save", "discard"])
+def test_unfinished_file_of_a_killed_save_is_removed_after_restart(app, monkeypatch, then):
+    mine = make_wav(app.out / "Talk part 2.saving.wav", 880)
+    s = make_session(app.frame, 440, 660)
+    audio_before = {n: b for n, b in snapshot(s.folder).items() if n.endswith(".raw")}
+
+    def die(f):
+        f.close()
+        raise Killed
+    with monkeypatch.context() as m:
+        BrokenSoundFile(m, second_only(), die)
+        with pytest.raises(Killed):
+            app.frame.offer_save(s)
+    assert len(leftovers(app.out)) == 1
+    assert {n: b for n, b in snapshot(s.folder).items() if n.endswith(".raw")} == audio_before
+    if then == "discard":
+        app.recovery_answer = wx.ID_NO
+    app.restart()
+    assert not leftovers(app.out) and not s.folder.exists()
+    assert (app.out / "Talk part 2.saving.wav").read_bytes() == mine
+    if then == "save":
+        assert pcm(app.out / "Talk part 2.wav") == audio_before["part002.raw"]
+
+
+def test_details_file_cannot_point_the_cleanup_at_another_file(app):
+    mine = make_wav(app.out / "Mine.wav", 880)
+    s = make_session(app.frame, 440)
+    s.note_temp(app.out / "Mine.wav")
+    app.restart()
+    assert (app.out / "Mine.wav").read_bytes() == mine and app.claimed_success()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs a real Windows file lock")
+def test_really_locked_part_on_windows(app):
+    import ctypes
+    s = make_session(app.frame, 440, 660)
+    before = snapshot(s.folder)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype, k.CloseHandle.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+    handle = k.CreateFileW(str(s.folder / "part002.raw"), 0x80000000, 0, None, 3, 0x80, None)  # no sharing
+    assert handle != ctypes.c_void_p(-1).value
+    try:
+        app.frame.offer_save(s)
+        assert not app.claimed_success() and len(app.boxes) == 1 and str(s.folder) not in app.boxes[0]
+        assert s.delete() == "kept"  # Windows refuses to rename the folder, so nothing is half deleted
+    finally:
+        k.CloseHandle(handle)
+    assert snapshot(s.folder) == before
+    app.boxes.clear()
+    app.restart()
+    assert app.claimed_success() and not app.boxes and not s.folder.exists()
 
 
 # ---------------------------------------------------------------- success

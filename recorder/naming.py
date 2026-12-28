@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
+import secrets
 from pathlib import Path
 
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_TEMP_STEM = re.compile(r"ra-saving-[0-9a-f]{16}")
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                    *(f"LPT{i}" for i in range(1, 10))}
 
@@ -59,6 +61,21 @@ def output_paths(folder: Path, base: str, count: int, ext: str) -> list[Path]:
         taken.add(p)
         paths.append(p)
     return paths
+
+
+def create_temp(folder: Path, suffix: str) -> Path:
+    """Make a new, empty file for a save in progress. It never reuses a file that is already there."""
+    while True:
+        path = folder / f"ra-saving-{secrets.token_hex(8)}{suffix}"
+        try:
+            open(path, "x").close()
+            return path
+        except FileExistsError:
+            pass
+
+
+def is_temp(path: Path) -> bool:
+    return _TEMP_STEM.fullmatch(path.stem) is not None
 
 
 def _unit(n: int, word: str) -> str:

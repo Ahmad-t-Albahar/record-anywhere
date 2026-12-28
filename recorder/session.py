@@ -20,6 +20,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import naming
+
 SAMPLE_BYTES = 2  # int16
 TRASH_SUFFIX = ".deleting"  # a session folder that is already saved or discarded
 
@@ -207,6 +209,28 @@ class Session:
         except OSError:
             pass  # e.g. a full disk: the audio is there and must still be offered for saving
 
+    def note_temp(self, path: Path | None) -> None:
+        """Remember the unfinished output file of a save, so it can be removed if the app dies."""
+        self.meta.pop("temp", None)
+        if path is not None:
+            self.meta["temp"] = str(path)
+        try:
+            self._save_meta()
+        except OSError:
+            pass  # the save matters more; at worst an unfinished file stays behind
+
+    def clear_temp(self) -> None:
+        """Remove the unfinished file of an earlier save, and only that exact file."""
+        name = self.meta.get("temp")
+        if not isinstance(name, str):
+            return
+        if naming.is_temp(Path(name)):
+            try:
+                Path(name).unlink(missing_ok=True)
+            except OSError:
+                return  # in use: try again next time
+        self.note_temp(None)
+
     def delete(self) -> str:
         """Delete the session: only after a checked save, a confirmed discard, or if it is empty.
 
@@ -216,6 +240,7 @@ class Session:
         a recording, and empty_trash removes the rest at the next start).
         """
         self.close_part()
+        self.clear_temp()
         trash = self.folder.with_name(self.folder.name + TRASH_SUFFIX)
         for attempt in range(3):
             try:

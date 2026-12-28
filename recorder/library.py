@@ -36,7 +36,7 @@ def list_recordings(folder: Path) -> list[Recording]:
     for p in folder.iterdir():
         if not p.is_file() or p.suffix.lower().lstrip(".") not in FORMATS:
             continue
-        if p.stem.endswith(".saving"):
+        if naming.is_temp(p):
             continue
         try:
             items.append(Recording(p, _dt.datetime.fromtimestamp(p.stat().st_mtime)))

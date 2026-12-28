@@ -58,11 +58,9 @@ def available_formats(ffmpeg: str | None) -> list[str]:
     return [f for f in FORMATS if f not in FFMPEG_FORMATS or ffmpeg]
 
 
-def _temp_name(out: Path) -> Path:
-    return out.with_name(f"{out.stem}.saving{out.suffix}")
-
-
 def _encode(raw: Path, samplerate: int, channels: int, tmp: Path, fmt: str, ffmpeg: str | None) -> None:
+    with open(raw, "rb"):
+        pass  # if it's locked, this says so plainly
     if fmt in _SF_FORMATS:
         container, subtype = _SF_FORMATS[fmt]
         with sf.SoundFile(raw, "r", samplerate=samplerate, channels=channels,
@@ -147,11 +145,13 @@ def _publish(tmp: Path, out: Path, overwrite: bool) -> Path:
 
 
 def convert_raw(raw: Path, samplerate: int, channels: int, out: Path, fmt: str,
-                ffmpeg: str | None = None, *, frames: int | None = None, overwrite: bool = False) -> Path:
+                ffmpeg: str | None = None, *, frames: int | None = None, overwrite: bool = False,
+                note_temp: Callable[[Path | None], None] = lambda path: None) -> Path:
     """Convert one raw s16le file and return the path it was saved to.
 
-    It is written under a temporary name and only renamed once it has been checked.
+    It is written to a new temporary file and only renamed once it has been checked.
     frames: how much audio raw must hold; default, what is there now.
+    note_temp: told the temporary file's path, then None once that file is gone.
     """
     if frames is None:
         frames = raw.stat().st_size // (channels * SAMPLE_BYTES)
@@ -159,17 +159,21 @@ def convert_raw(raw: Path, samplerate: int, channels: int, out: Path, fmt: str,
         raise ConversionError("It's too long for a WAV file, which holds about "
                               f"{WAV_MAX_BYTES // (channels * SAMPLE_BYTES * samplerate * 3600)} hours. "
                               "Choose FLAC instead: it's lossless too")
-    tmp = _temp_name(out)
+    tmp = naming.create_temp(out.parent, out.suffix)
+    note_temp(tmp)
     try:
         _encode(raw, samplerate, channels, tmp, fmt, ffmpeg)
         _check(raw, frames, samplerate, channels, tmp, fmt, ffmpeg)
-        return _publish(tmp, out, overwrite)
+        saved = _publish(tmp, out, overwrite)
     except Exception:
         try:
-            tmp.unlink()
+            tmp.unlink(missing_ok=True)
+            note_temp(None)
         except OSError:
-            pass
+            pass  # still noted, so the next save or a discard removes it
         raise
+    note_temp(None)
+    return saved
 
 
 def describe_problems(parts: list[Part]) -> list[str]:
@@ -203,6 +207,7 @@ def save_session(session: Session, folder: Path, base: str, fmt: str,
         if folder.resolve().is_relative_to(session.folder.parent.resolve()):  # it would be deleted too
             raise ConversionError("That folder is where the app keeps unsaved recordings. Choose another one.")
         folder.mkdir(parents=True, exist_ok=True)
+        session.clear_temp()
         single = explicit_first is not None and len(parts) == 1
         outputs = [explicit_first] if single else naming.output_paths(folder, base, len(parts), fmt)
         written, problems, first_error = [], [], None
@@ -214,7 +219,7 @@ def save_session(session: Session, folder: Path, base: str, fmt: str,
                 continue
             try:
                 written.append(convert_raw(part.path, session.samplerate, session.channels, out, fmt, ffmpeg,
-                                           frames=part.frames, overwrite=single))
+                                           frames=part.frames, overwrite=single, note_temp=session.note_temp))
             except Exception as exc:
                 first_error = first_error or exc
                 problems.append(f"Part {i} wasn't saved ({reason(exc)})." if len(parts) > 1 else f"{reason(exc)}.")
